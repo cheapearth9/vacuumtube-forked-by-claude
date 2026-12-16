@@ -1,17 +1,60 @@
-//android only: the app's own player volume (the tv's volume keys still work on top of it). Always starts at 100%.
+//android + ios: the app's own player volume (the tv's volume keys still work on top of it). Starts at 100%.
+//"Volume Boost" (setting) lets it go up to 2000% by running the video through a Web Audio gain stage.
 //upstream's volume-control module (key shortcuts and an on-screen bar) is skipped on android, this is just the setting.
 
 const configManager = require('../../src/preload/config')
 
 module.exports = () => {
+    const MAX_BOOST = 2000
+
+    const boostOn = () => configManager.get().volume_boost === true
+    const limit = () => (boostOn() ? MAX_BOOST : 100)
+
     let volume = configManager.get().volume
-    if (typeof volume !== 'number' || volume < 0 || volume > 100) volume = 100
+    if (typeof volume !== 'number' || volume < 0 || volume > limit()) volume = 100
+
+    //boost: video element -> gain node -> speakers. Made lazily, only once something above 100% is asked for
+    const routes = new WeakMap()
+
+    function routeFor(video) {
+        let route = routes.get(video)
+        if (route) return route;
+
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext
+            const ctx = new Ctx()
+            const source = ctx.createMediaElementSource(video)
+            const gain = ctx.createGain()
+            source.connect(gain)
+            gain.connect(ctx.destination)
+            route = { ctx, gain }
+        } catch (e) {
+            route = null // not possible for this element (already routed elsewhere, or no Web Audio)
+        }
+
+        routes.set(video, route)
+        return route;
+    }
 
     function apply() {
+        if (volume > limit()) volume = limit() // the boost was switched off
+
+        const playerVolume = Math.min(volume, 100)
+        const gainValue = Math.max(volume, 100) / 100
+
         for (const player of document.querySelectorAll('.html5-video-player')) {
-            if (!player.setVolume) continue;
-            if (player.getVolume && player.getVolume() === volume) continue;
-            player.setVolume(volume)
+            if (player.setVolume && !(player.getVolume && player.getVolume() === playerVolume)) player.setVolume(playerVolume)
+
+            const video = player.querySelector('video')
+            if (!video) continue;
+
+            //only touch the audio graph when boosting (or when it was already made, to bring it back to normal)
+            let route = routes.get(video)
+            if (!route && volume > 100) route = routeFor(video)
+            if (!route) continue;
+
+            if (route.gain.gain.value !== gainValue) route.gain.gain.value = gainValue
+            if (route.ctx.state === 'suspended') route.ctx.resume().catch(() => {})
         }
     }
 
@@ -27,14 +70,24 @@ module.exports = () => {
             toast.style.cssText = 'position:fixed;left:50%;bottom:8vh;transform:translateX(-50%);z-index:100000;padding:1vh 2vw;border-radius:2vh;background:rgba(0,0,0,0.75);color:#fff;font:600 3vh Roboto,Arial,sans-serif;pointer-events:none;opacity:0;transition:opacity 0.15s'
             document.documentElement.appendChild(toast)
         }
-        toast.textContent = `Volume ${volume}%`
+        toast.textContent = `Volume ${volume}%` + (volume > 100 ? ' (boosted)' : '')
         toast.style.opacity = '1'
         clearTimeout(toastTimer)
         toastTimer = setTimeout(() => { toast.style.opacity = '0' }, 1200)
     }
 
+    //5% steps up to 100%, then bigger ones so 2000% is not hundreds of presses away
+    function stepSize(from) {
+        if (from < 100) return 5;
+        if (from < 300) return 25;
+        if (from < 1000) return 100;
+        return 250;
+    }
+
     window.__vtVolumeStep = (delta) => {
-        volume = Math.max(0, Math.min(100, volume + delta))
+        const up = delta > 0
+        const size = up ? stepSize(volume) : stepSize(volume - 1)
+        volume = Math.max(0, Math.min(limit(), volume + (up ? size : -size)))
         configManager.set({ volume })
         apply()
         showVolume()
