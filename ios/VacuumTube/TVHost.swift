@@ -198,6 +198,20 @@ final class TVHost: NSObject {
         webView.evaluateJavaScript("window.__vtVolumeStep && window.__vtVolumeStep(\(delta))", completionHandler: nil)
     }
 
+    func setVolume(_ percent: Int) {
+        webView.evaluateJavaScript("window.__vtVolumeSet && window.__vtVolumeSet(\(percent))", completionHandler: nil)
+    }
+
+    /// the player volume and whether Volume Boost is on, for the slider
+    func readVolume(_ done: @escaping (Int, Bool) -> Void) {
+        webView.evaluateJavaScript("window.__vtVolumeGet ? window.__vtVolumeGet() : null") { result, _ in
+            guard let text = result as? String, let data = text.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let volume = json["volume"] as? Int else { return }
+            done(volume, (json["boost"] as? Bool) ?? false)
+        }
+    }
+
     func toggleSettings() {
         webView.evaluateJavaScript("window.vtToggleSettingsOverlay && window.vtToggleSettingsOverlay()", completionHandler: nil)
     }

@@ -94,6 +94,16 @@ module.exports = () => {
         return volume;
     }
 
+    //for the iOS remote's slider
+    window.__vtVolumeSet = (value) => {
+        volume = Math.max(0, Math.min(limit(), Math.round(value)))
+        configManager.set({ volume })
+        apply()
+        showVolume()
+        return volume;
+    }
+    window.__vtVolumeGet = () => JSON.stringify({ volume, boost: boostOn() })
+
     //Q = volume down, E = volume up (not while typing somewhere)
     window.addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;

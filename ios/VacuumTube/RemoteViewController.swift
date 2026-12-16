@@ -101,7 +101,8 @@ final class RemoteViewController: UIViewController {
             row([ button("◀", Self.left), button("OK", Self.enter), button("▶", Self.right) ]),
             row([ UIView(), button("▼", Self.down), UIView() ]),
             row([ button("Back", Self.escape), button("⏯", Self.playPause), settingsButton() ]),
-            row([ volumeButton("🔉 −", -5), volumeButton("🔊 +", 5) ])
+            row([ volumeButton("🔉 −", -5), volumeButton("🔊 +", 5) ]),
+            volumeRow()
         ])
         rows.axis = .vertical
         rows.spacing = big ? 20 : 14
@@ -145,6 +146,63 @@ final class RemoteViewController: UIViewController {
         return b
     }
 
+    // a slider for the player volume: 0-100%, and with Volume Boost on the right half goes up to 2000%
+    private let volumeSlider = UISlider()
+    private let volumeLabel = UILabel()
+    private var boostOn = false
+    private var volumeTimer: Timer?
+
+    private func volumeFor(_ position: Float) -> Int {
+        guard boostOn else { return Int((position * 100).rounded()) }
+        if position <= 0.5 { return Int((position * 200).rounded()) }
+        return Int((100 + (position - 0.5) * 2 * 1900).rounded())
+    }
+
+    private func positionFor(_ volume: Int) -> Float {
+        guard boostOn else { return Float(min(volume, 100)) / 100 }
+        if volume <= 100 { return Float(volume) / 200 }
+        return 0.5 + Float(volume - 100) / 3800
+    }
+
+    private func volumeRow() -> UIView {
+        volumeLabel.textColor = .white
+        volumeLabel.font = .monospacedDigitSystemFont(ofSize: buttonFont * 0.7, weight: .semibold)
+        volumeLabel.textAlignment = .right
+        volumeLabel.text = "100%"
+        volumeLabel.widthAnchor.constraint(equalToConstant: buttonHeight > 80 ? 110 : 80).isActive = true
+
+        volumeSlider.minimumValue = 0
+        volumeSlider.maximumValue = 1
+        volumeSlider.value = 1
+        volumeSlider.addTarget(self, action: #selector(volumeSliderMoved), for: .valueChanged)
+
+        let stack = UIStackView(arrangedSubviews: [ volumeSlider, volumeLabel ])
+        stack.axis = .horizontal
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.heightAnchor.constraint(equalToConstant: buttonHeight * 0.7).isActive = true
+        return stack
+    }
+
+    @objc private func volumeSliderMoved() {
+        let volume = volumeFor(volumeSlider.value)
+        volumeLabel.text = "\(volume)%"
+        host.setVolume(volume)
+    }
+
+    /// keeps the slider in step with the buttons / Q / E / the settings while the remote is showing
+    private func syncVolume() {
+        guard !volumeSlider.isTracking else { return }
+        host.readVolume { [weak self] volume, boost in
+            DispatchQueue.main.async {
+                guard let self = self, !self.volumeSlider.isTracking else { return }
+                self.boostOn = boost
+                self.volumeSlider.value = self.positionFor(volume)
+                self.volumeLabel.text = "\(volume)%"
+            }
+        }
+    }
+
     private func volumeButton(_ title: String, _ delta: Int) -> UIButton {
         let b = styled(title)
         b.addAction(UIAction { [weak self] _ in self?.host.changeVolume(delta) }, for: .touchUpInside)
@@ -163,6 +221,13 @@ final class RemoteViewController: UIViewController {
         let external = host.externalWindow != nil
         statusLabel.text = "VacuumTube is on your TV display.\nThis screen is the remote. A keyboard works too."
         panel.isHidden = !external // without a display, the page's own touch controls do the job
+
+        volumeTimer?.invalidate()
+        volumeTimer = nil
+        if external {
+            syncVolume()
+            volumeTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.syncVolume() }
+        }
         view.setNeedsLayout()
     }
 
