@@ -36,11 +36,23 @@ module.exports = () => {
         return route;
     }
 
+    let nativeBoost = false // android: the system's loudness enhancer does the boosting
+
+    function diag(message) {
+        try { window.__vtDiag && window.__vtDiag(message) } catch (e) {}
+    }
+
     function apply() {
         if (volume > limit()) volume = limit() // the boost was switched off
 
         const playerVolume = Math.min(volume, 100)
         const gainValue = Math.max(volume, 100) / 100
+
+        if (window.AndroidBridge && window.AndroidBridge.setBoost) {
+            try {
+                nativeBoost = !!window.AndroidBridge.setBoost(boostOn() ? volume : 100)
+            } catch (e) { nativeBoost = false }
+        }
 
         for (const player of document.querySelectorAll('.html5-video-player')) {
             if (player.setVolume && !(player.getVolume && player.getVolume() === playerVolume)) player.setVolume(playerVolume)
@@ -50,7 +62,10 @@ module.exports = () => {
 
             //only touch the audio graph when boosting (or when it was already made, to bring it back to normal)
             let route = routes.get(video)
-            if (!route && volume > 100) route = routeFor(video)
+            if (!route && volume > 100 && !nativeBoost) {
+                route = routeFor(video)
+                diag('boost: web audio ' + (route ? 'route made' : 'NOT possible here'))
+            }
             if (!route) continue;
 
             if (route.gain.gain.value !== gainValue) route.gain.gain.value = gainValue

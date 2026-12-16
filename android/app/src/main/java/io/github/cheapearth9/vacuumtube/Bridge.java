@@ -175,6 +175,34 @@ final class Bridge {
         return Build.MODEL != null ? Build.MODEL : "Android TV";
     }
 
+    private android.media.audiofx.LoudnessEnhancer enhancer;
+
+    /**
+     * Volume Boost on Android: a LoudnessEnhancer on the global output mix raises everything the app plays above 100%.
+     * percent is the player volume (100 = normal, up to 2000). Returns true when the boost is active, so the page knows it
+     * does not need its own Web Audio fallback.
+     */
+    @JavascriptInterface
+    public synchronized boolean setBoost(int percent) {
+        try {
+            if (percent <= 100) {
+                if (enhancer != null) enhancer.setEnabled(false);
+                return enhancer != null;
+            }
+
+            if (enhancer == null) enhancer = new android.media.audiofx.LoudnessEnhancer(0);
+
+            int millibels = (int) Math.round(2000.0 * Math.log10(percent / 100.0)); // 20 * log10(x) dB, in 1/100 dB
+            enhancer.setTargetGain(millibels);
+            enhancer.setEnabled(true);
+            return true;
+        } catch (Throwable error) {
+            Log.w("VacuumTube", "loudness enhancer unavailable: " + error);
+            enhancer = null;
+            return false;
+        }
+    }
+
     @JavascriptInterface
     public void reload() {
         activity.runOnUiThread(activity::reloadTv);
