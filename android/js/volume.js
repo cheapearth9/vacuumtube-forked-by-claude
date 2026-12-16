@@ -27,13 +27,28 @@ module.exports = () => {
             const gain = ctx.createGain()
             source.connect(gain)
             gain.connect(ctx.destination)
-            route = { ctx, gain }
+
+            //two meters, before and after the gain, for the debug line (is any sound passing through the graph at all?)
+            const pre = ctx.createAnalyser(), post = ctx.createAnalyser()
+            source.connect(pre)
+            gain.connect(post)
+            route = { ctx, gain, pre, post }
         } catch (e) {
             route = null // not possible for this element (already routed elsewhere, or no Web Audio)
         }
 
         routes.set(video, route)
         return route;
+    }
+
+    let meterTick = 0
+
+    function rms(analyser) {
+        const data = new Float32Array(analyser.fftSize)
+        analyser.getFloatTimeDomainData(data)
+        let sum = 0
+        for (const x of data) sum += x * x
+        return Math.sqrt(sum / data.length)
     }
 
     let nativeBoost = false // android: the system's loudness enhancer does the boosting
@@ -70,6 +85,10 @@ module.exports = () => {
 
             if (route.gain.gain.value !== gainValue) route.gain.gain.value = gainValue
             if (route.ctx.state === 'suspended') route.ctx.resume().catch(() => {})
+
+            if (route.pre && volume > 100 && ++meterTick % 3 === 0) {
+                diag(`boost x${gainValue.toFixed(1)}: ctx ${route.ctx.state}, level in ${rms(route.pre).toFixed(4)} out ${rms(route.post).toFixed(4)}, video ${video.paused ? 'paused' : 'playing'} vol ${video.volume.toFixed(2)}${video.muted ? ' muted' : ''}`)
+            }
         }
     }
 
