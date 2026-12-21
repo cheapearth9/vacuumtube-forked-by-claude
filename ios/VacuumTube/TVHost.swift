@@ -69,7 +69,34 @@ final class TVHost: NSObject {
         center.addObserver(self, selector: #selector(displayEvent(_:)), name: UIScene.didDisconnectNotification, object: nil)
         center.addObserver(self, selector: #selector(displayEvent(_:)), name: UIScreen.didConnectNotification, object: nil)
         center.addObserver(self, selector: #selector(displayEvent(_:)), name: UIScreen.didDisconnectNotification, object: nil)
+
+        // Fallback for hosts that never call SceneDelegate for the monitor (for example when VacuumTube runs inside
+        // LiveContainer, whose own Info.plist declares no external display scene). iOS still creates a UIWindowScene
+        // for the monitor, so find it in connectedScenes, the way AirKit does.
+        center.addObserver(self, selector: #selector(adoptExternalSceneSoon), name: UIScreen.didConnectNotification, object: nil)
+        center.addObserver(self, selector: #selector(adoptExternalSceneSoon), name: UIScene.willConnectNotification, object: nil)
+        center.addObserver(self, selector: #selector(adoptExternalSceneSoon), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(screenDidDisconnect(_:)), name: UIScreen.didDisconnectNotification, object: nil)
         loadTV()
+    }
+
+    /// waits a moment so the normal SceneDelegate path always goes first when it works
+    @objc private func adoptExternalSceneSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.adoptExternalSceneIfNeeded() }
+    }
+
+    private func adoptExternalSceneIfNeeded() {
+        guard externalScene == nil else { return }
+        let main = UIScreen.main
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.screen !== main }) else { return }
+        externalSceneConnected(scene)
+    }
+
+    @objc private func screenDidDisconnect(_ note: Notification) {
+        guard let screen = note.object as? UIScreen, let scene = externalScene, scene.screen === screen else { return }
+        externalSceneDisconnected(scene)
     }
 
     private var displayLog: [String] = []
